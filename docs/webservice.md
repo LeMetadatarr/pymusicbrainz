@@ -86,8 +86,9 @@ from `set_session`, so call `set_user_agent` first.
 | A reply without the entity or the result page | `ValueError` |
 | Network failure or time limit | `ConnectionError` or `Timeout` |
 
-The classes are those of `requests`. With the `stealth` extra, HTTP and network
-errors are the classes of `curl_cffi.requests.exceptions`. An empty result page is
+The classes are those of `requests`. With the `stealth` extra, only network
+errors are the classes of `curl_cffi.requests.exceptions`, and HTTP errors stay
+`requests.HTTPError`. An empty result page is
 not an error: it means that nothing matched.
 
 ## Internet Archive fallback
@@ -116,9 +117,12 @@ None
 ```
 
 `PYMUSICBRAINZ_WAYBACK_FALLBACK=0` also switches the fallback off. A session from
-`set_session` has no fallback. `PYMUSICBRAINZ_TRANSPORT=wayback` reads every
-web-service reply from the archive, also when the fallback is off. The dumps and
-`latest_snapshot` never come from the archive.
+`set_session` has no fallback.
+
+`PYMUSICBRAINZ_TRANSPORT=wayback` reads every
+web-service reply from the archive, also when the fallback is off. With that variable,
+`latest_snapshot` asks the archive too, and raises
+`RuntimeError` when it has no copy. Dump downloads never come from the archive.
 
 ---
 

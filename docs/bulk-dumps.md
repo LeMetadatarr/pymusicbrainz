@@ -63,7 +63,7 @@ path = mb.download(snapshot)
 The cache is `~/.cache/pymusicbrainz`, or `PYMUSICBRAINZ_CACHE_DIR`. `download`
 keeps a file that is there, and `force=True` fetches it again. It keeps a file
 only when the archive is complete: a cut or wrong download raises `ValueError`
-and leaves no file.
+or `requests.exceptions.ChunkedEncodingError` and leaves no file.
 
 ## Errors
 
