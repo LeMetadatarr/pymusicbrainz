@@ -67,6 +67,7 @@ from pymusicbrainz.transport import (
     set_delay,
     set_session,
     set_user_agent,
+    set_wayback_fallback,
 )
 
 __all__ = [
@@ -125,4 +126,5 @@ __all__ = [
     "set_delay",
     "reset_session",
     "set_session",
+    "set_wayback_fallback",
 ]

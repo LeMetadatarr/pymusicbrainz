@@ -1,6 +1,8 @@
-"""The transport against a local server: dumps stream, and a failed web-service
-request is an error, never an old copy from the Internet Archive."""
+"""The transport against a local server: dumps stream, and an answer from the
+Internet Archive says that it is one."""
 import http.server
+import json
+import logging
 import pathlib
 import threading
 
@@ -8,25 +10,50 @@ import pytest
 import unblock_requests.session
 from unblock_requests import CloudflareSession
 
-from pymusicbrainz import bulk, transport
+import pymusicbrainz
+from pymusicbrainz import bulk, entity, transport
 
 ARCHIVE = (pathlib.Path(__file__).parent / "fixtures" / "mbdump.sample.tar.bz2").read_bytes()
 
 
+STAMP = "20240307081530"
+ARTIST = {"id": "old-id", "name": "Old Name"}
+CHALLENGE = (b"<html><head><title>Just a moment...</title></head>"
+             b"<body><script>window._cf_chl_opt={}</script></body></html>")
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
+    copy = None  # body of the archive snapshot, None for no snapshot
+    asked = []
+
+    def send(self, status, kind, body):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path.startswith("/wayback/available"):
+            self.asked.append(self.path)
+            closest = {"available": True, "timestamp": STAMP,
+                       "url": f"http://{self.headers['Host']}/web/{STAMP}/x"}
+            found = {} if self.copy is None else {"closest": closest}
+            return self.send(200, "application/json",
+                             json.dumps({"archived_snapshots": found}).encode())
+        if self.path.startswith("/web/"):
+            return self.send(200, "application/json", self.copy)
+        if "/missing" in self.path:
+            return self.send(404, "application/json", b'{"error": "Not Found"}')
+        if "/live" in self.path:
+            return self.send(200, "application/json", b'{"id": "new-id"}')
         down = self.path.startswith("/ws/")
         status = 403 if "challenge" in self.path else 503
         body = ARCHIVE
         if down:
-            body = (b"<html><head><title>Just a moment...</title></head>"
-                    b"<body><script>window._cf_chl_opt={}</script></body></html>"
-                    if status == 403 else b"<html><title>503</title>down</html>")
-        self.send_response(status if down else 200)
-        self.send_header("Content-Type", "text/html" if down else "application/octet-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+            body = (CHALLENGE if status == 403 else b"<html><title>503</title>down</html>")
+        self.send(status if down else 200,
+                  "text/html" if down else "application/octet-stream", body)
 
     def log_message(self, *args):
         pass
@@ -36,11 +63,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def server(monkeypatch):
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(name, raising=False)
-    for name in ("TRANSPORT", "FLARESOLVERR_URL", "BROWSERLESS_URL", "PROXY_ON_429"):
+    for name in ("TRANSPORT", "FLARESOLVERR_URL", "BROWSERLESS_URL", "PROXY_ON_429",
+                 "WAYBACK_FALLBACK"):
         monkeypatch.delenv(f"PYMUSICBRAINZ_{name}", raising=False)
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    monkeypatch.setattr(unblock_requests.session, "_WAYBACK_AVAILABLE_API",
+                        f"{base}/wayback/available")
+    monkeypatch.setattr(transport, "WS_BASE", f"{base}/ws/2")
+    monkeypatch.setattr(_Handler, "copy", json.dumps(ARTIST).encode())
+    monkeypatch.setattr(_Handler, "asked", [])
     transport.set_delay(0.0)
     transport.reset_session()
     yield base
@@ -93,20 +126,66 @@ def test_an_injected_session_serves_dumps_too(server):
     assert asked == ["http://dumps/x"]
 
 
-@pytest.mark.parametrize("path", ["artist/x", "artist/challenge", None],
-                         ids=["503", "challenge", "no connection"])
-@pytest.mark.parametrize("flag", ["", "1"], ids=["default", "env flag"])
-def test_a_failed_request_is_not_answered_by_the_archive(server, monkeypatch, path, flag):
-    archived = []
+@pytest.fixture(params=["503", "challenge", "no connection"])
+def failing(request, server, monkeypatch):
+    """An artist id whose live request fails."""
+    if request.param == "no connection":
+        monkeypatch.setattr(transport, "WS_BASE", "http://127.0.0.1:9/ws/2")
+    return request.param.split()[0]
 
-    def snapshot(url, **kwargs):
-        archived.append(url)
-        return '{"id": "old-copy"}'
 
-    monkeypatch.setattr(unblock_requests.session, "wayback_html", snapshot)
-    monkeypatch.setenv("PYMUSICBRAINZ_WAYBACK_FALLBACK", flag)
-    base = server if path else "http://127.0.0.1:9"
-    monkeypatch.setattr(transport, "WS_BASE", f"{base}/ws/2")
-    with pytest.raises(Exception):
-        transport.get_json(path or "artist/x")
-    assert archived == []
+def test_a_failed_request_is_answered_by_a_marked_archive_copy(failing, caplog):
+    with caplog.at_level(logging.WARNING, "pymusicbrainz"):
+        artist = entity.get_artist(failing)
+    assert artist.name == "Old Name"
+    assert artist.archived_at == "2024-03-07T08:15:30Z"
+    assert f"/web/{STAMP}id_/" in artist.archive_url
+    assert artist.to_dict()["archived_at"] == "2024-03-07T08:15:30Z"
+    assert "Internet Archive" in caplog.text and "2024-03-07T08:15:30Z" in caplog.text
+
+
+def test_a_result_page_and_its_entities_are_marked(server, monkeypatch):
+    monkeypatch.setattr(_Handler, "copy",
+                        json.dumps({"artists": [ARTIST], "count": 1}).encode())
+    page = entity.search("artist", "x")
+    assert page.archived_at == page.entities[0].archived_at == "2024-03-07T08:15:30Z"
+    assert page.to_dict()["archived_at"] == "2024-03-07T08:15:30Z"
+
+
+def test_a_live_answer_is_not_marked_and_does_not_ask_the_archive(server):
+    artist = entity.get_artist("live")
+    assert artist.mbid == "new-id"
+    assert artist.archived_at is None and "archived_at" not in artist.to_dict()
+    assert _Handler.asked == []
+
+
+def test_not_found_is_an_answer_not_a_failure(server):
+    with pytest.raises(Exception, match="404"):
+        entity.get_artist("missing")
+    assert _Handler.asked == []
+
+
+@pytest.mark.parametrize("how", ["call", "env"])
+def test_the_fallback_can_be_switched_off(server, monkeypatch, how):
+    if how == "env":
+        monkeypatch.setenv("PYMUSICBRAINZ_WAYBACK_FALLBACK", "0")
+    else:
+        monkeypatch.setattr(transport, "_wayback", None)
+        pymusicbrainz.set_wayback_fallback(False)
+    with pytest.raises(Exception, match="503"):
+        entity.get_artist("503")
+    assert _Handler.asked == []
+
+
+@pytest.mark.parametrize("copy", [None, b"<html>no</html>", b'{"error": "down"}'],
+                         ids=["no snapshot", "not json", "error reply"])
+def test_the_original_error_is_raised_when_the_archive_fails_too(server, monkeypatch, copy):
+    monkeypatch.setattr(_Handler, "copy", copy)
+    with pytest.raises(Exception, match="503 Server Error.*ws/2/artist/503"):
+        entity.get_artist("503")
+    assert _Handler.asked
+
+
+def test_the_wayback_transport_mode_marks_its_answers(server, monkeypatch):
+    monkeypatch.setenv("PYMUSICBRAINZ_TRANSPORT", "wayback")
+    assert entity.get_artist("live").archived_at == "2024-03-07T08:15:30Z"

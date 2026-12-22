@@ -72,7 +72,7 @@ def lookup(
     if inc:
         params["inc"] = "+".join(inc)
     data = transport.get_json(f"{etype.value}/{mbid}", params)
-    return model_for(etype).from_api(data)
+    return _mark(model_for(etype).from_api(data), data)
 
 
 def search(
@@ -223,9 +223,17 @@ def _result_from_api(etype: EntityType, data: dict) -> SearchResult:
     data = data or {}
     raw = data.get(_LIST_KEY[etype]) or []
     model = model_for(etype)
-    return SearchResult(
-        entities=[model.from_api(item) for item in raw],
+    page = SearchResult(
+        entities=[_mark(model.from_api(item), data) for item in raw],
         count=to_int(data.get("count")) or len(raw),
         offset=to_int(data.get("offset")) or 0,
         entity_type=etype,
     )
+    return _mark(page, data)
+
+
+def _mark(obj, data):
+    """Record on *obj* that *data* came from the Internet Archive."""
+    if isinstance(data, transport.ArchivedReply):
+        obj.archive_url, obj.archived_at = data.archive_url, data.archived_at
+    return obj
