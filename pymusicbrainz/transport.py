@@ -12,8 +12,10 @@ Two live data paths share one transport layer:
   member-by-member by :mod:`pymusicbrainz.bulk`.
 
 The session is an :class:`unblock_requests.CloudflareSession` when that package
-is installed (resilient transport with Wayback fallback), falling back to
-``curl_cffi`` and then plain ``requests``.
+is installed, falling back to ``curl_cffi`` and then plain ``requests``. A
+request that fails raises; no copy from the Internet Archive answers for it.
+Streamed downloads (the dumps) use a plain ``requests`` session, because the
+``curl_cffi`` path holds a whole body in memory.
 Environment knobs use the ``PYMUSICBRAINZ`` prefix.
 """
 from __future__ import annotations
@@ -41,6 +43,7 @@ _HEADERS = {
 }
 
 _session: Optional[Any] = None
+_injected = False
 _last_request: float = 0.0
 # The web service is capped at 1 req/sec; default to a polite >= 1 s throttle.
 _min_delay: float = 1.1
@@ -73,7 +76,7 @@ def _make_session() -> Any:
     try:
         from unblock_requests import CloudflareSession
 
-        session = CloudflareSession(env_prefix=ENV_PREFIX, wayback_fallback=True)
+        session = CloudflareSession(env_prefix=ENV_PREFIX, wayback_fallback=False)
         session.headers.update(_HEADERS)
         return session
     except ImportError:
@@ -109,14 +112,15 @@ def get_session() -> Any:
 
 
 def set_session(session: Any) -> None:
-    """Inject a custom session (tests, custom transports)."""
-    global _session
-    _session = session
+    """Inject a custom session (tests, custom transports). It serves every
+    request, streamed downloads included."""
+    global _session, _injected
+    _session, _injected = session, True
 
 
 def reset_session() -> None:
-    global _session
-    _session = None
+    global _session, _injected
+    _session, _injected = None, False
 
 
 def _throttle() -> None:
@@ -131,7 +135,12 @@ def get(url: str, **kwargs: Any) -> Any:
     """Throttled GET returning the raw response object."""
     _throttle()
     kwargs.setdefault("timeout", 30)
-    resp = get_session().get(url, **kwargs)
+    if kwargs.get("stream") and not _injected:
+        import requests
+
+        resp = requests.get(url, headers=_HEADERS, **kwargs)
+    else:
+        resp = get_session().get(url, **kwargs)
     resp.raise_for_status()
     return resp
 
