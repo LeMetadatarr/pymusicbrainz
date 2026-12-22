@@ -183,3 +183,57 @@ def test_a_latest_page_that_names_no_snapshot_raises(monkeypatch):
     monkeypatch.setattr(transport, "get", lambda url, **kwargs: Reply())
     with pytest.raises(ValueError):
         bulk.latest_snapshot()
+
+
+class _Fixed:
+    """A server that sends the same body whatever it is asked."""
+
+    def __init__(self, body):
+        self.headers, self.body, self.asked = {}, body, 0
+
+    def get(self, url, **kwargs):
+        self.asked += 1
+        assert self.asked < 10, "the same page is asked again and again"
+        body = self.body
+
+        class Reply:
+            raise_for_status = staticmethod(lambda: None)
+            json = staticmethod(lambda: body)
+
+        return Reply()
+
+
+@pytest.fixture
+def fixed():
+    def install(body):
+        session = _Fixed(body)
+        transport.set_delay(0.0)
+        transport.set_session(session)
+        return session
+
+    yield install
+    transport.set_delay(1.1)
+    transport.reset_session()
+
+
+def test_a_paged_reply_without_a_count_raises(fixed):
+    fixed({"artists": [{"id": "a"}], "offset": 0})
+    with pytest.raises(ValueError, match="no count"):
+        list(entity.iter_search("artist", "x"))
+
+
+@pytest.mark.parametrize("extra", [{"release-offset": 0}, {}], ids=["repeated", "missing"])
+def test_a_reply_that_repeats_an_offset_raises(fixed, extra):
+    fixed({"releases": [{"id": "a"}], "release-count": 5, **extra})
+    with pytest.raises(ValueError, match="offset"):
+        list(entity.iter_browse("release", page_size=1, artist="a"))
+
+
+@pytest.mark.parametrize("iterate", [lambda: entity.iter_search("artist", "x", max_results=0),
+                                     lambda: entity.iter_browse("artist", max_results=0, area="a")],
+                         ids=["search", "browse"])
+def test_max_results_zero_yields_nothing_and_asks_nothing(fixed, iterate):
+    session = fixed({"artists": [{"id": "a"}], "count": 1, "offset": 0,
+                     "artist-count": 1, "artist-offset": 0})
+    assert list(iterate()) == []
+    assert session.asked == 0

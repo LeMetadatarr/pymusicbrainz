@@ -63,5 +63,21 @@ for rg in mb.iter_browse("release-group", artist="<mbid>", max_results=100):
 `SearchResult.count` is the server total. `has_more` tells you when to fetch the next
 page.
 
+## Internet Archive fallback
+
+A request that fails is answered by the latest Internet Archive copy of the same
+address. A request fails when no reply comes, when the reply is a bot challenge,
+403, 429 or 5xx, or when the body is not JSON. Other 4xx replies raise at once.
+A copy that holds no entity or result page is not used. When there is no usable
+copy, the error of the live request is raised.
+
+The data of a copy can be old. The model or `SearchResult` then has
+`archive_url` and `archived_at`, a warning is logged, and dataset rows have
+`musicbrainz_source` and `musicbrainz_archived_at`.
+
+Switch the fallback off with `mb.set_wayback_fallback(False)` or with
+`PYMUSICBRAINZ_WAYBACK_FALLBACK=0`. A session set with `mb.set_session` has no
+fallback.
+
 ---
 [← Quickstart](quickstart.md) · [Home](README.md) · [Bulk dumps →](bulk-dumps.md)

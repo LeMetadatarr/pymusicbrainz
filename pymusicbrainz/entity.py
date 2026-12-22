@@ -71,10 +71,13 @@ def lookup(
     params: Dict[str, Any] = {}
     if inc:
         params["inc"] = "+".join(inc)
-    data = transport.get_json(f"{etype.value}/{mbid}", params)
-    if not (isinstance(data, dict) and data.get("id")):
-        raise ValueError(f"the reply holds no {etype.value}: {str(data)[:200]}")
-    return model_for(etype).from_api(data)
+    def check(data):
+        if not (isinstance(data, dict) and data.get("id")):
+            raise ValueError(f"the reply holds no {etype.value}: {str(data)[:200]}")
+
+    data = transport.get_json(f"{etype.value}/{mbid}", params, check)
+    check(data)
+    return _mark(model_for(etype).from_api(data), data)
 
 
 def search(
@@ -103,8 +106,9 @@ def search(
         "limit": max(1, min(int(limit), MAX_LIMIT)),
         "offset": max(0, int(offset)),
     }
-    data = transport.get_json(etype.value, params)
-    return _result_from_api(etype, data)
+    data = transport.get_json(etype.value, params,
+                              lambda d: _result_from_api(etype, d, params["offset"]))
+    return _result_from_api(etype, data, params["offset"])
 
 
 def browse(
@@ -132,8 +136,9 @@ def browse(
     for k, v in links.items():
         if v:
             params[k] = v
-    data = transport.get_json(etype.value, params)
-    return _result_from_api(etype, data)
+    data = transport.get_json(etype.value, params,
+                              lambda d: _result_from_api(etype, d, params["offset"]))
+    return _result_from_api(etype, data, params["offset"])
 
 
 def iter_search(
@@ -149,6 +154,8 @@ def iter_search(
     total yielded — useful for building a dataset config without exhausting an
     open-ended query.
     """
+    if max_results is not None and max_results <= 0:
+        return
     etype = _coerce_type(entity)
     yielded = 0
     offset = 0
@@ -174,6 +181,8 @@ def iter_browse(
     **links: str,
 ) -> Iterator[Any]:
     """Yield browse hits across pages, one model at a time."""
+    if max_results is not None and max_results <= 0:
+        return
     etype = _coerce_type(entity)
     yielded = 0
     offset = 0
@@ -219,7 +228,7 @@ def get_work(mbid: str, **kw: Any) -> Work:
 
 # ---------------------------------------------------------------------------
 
-def _result_from_api(etype: EntityType, data: dict) -> SearchResult:
+def _result_from_api(etype: EntityType, data: dict, asked: int) -> SearchResult:
     from pymusicbrainz._clean import to_int
 
     if not (isinstance(data, dict) and isinstance(data.get(_LIST_KEY[etype]), list)):
@@ -227,11 +236,23 @@ def _result_from_api(etype: EntityType, data: dict) -> SearchResult:
     raw = data[_LIST_KEY[etype]]
     model = model_for(etype)
     # a browse reply names them after the entity, a search reply does not
-    count = data.get(f"{etype.value}-count", data.get("count"))
-    offset = data.get(f"{etype.value}-offset", data.get("offset"))
-    return SearchResult(
-        entities=[model.from_api(item) for item in raw],
-        count=to_int(count) or len(raw),
-        offset=to_int(offset) or 0,
+    count = to_int(data.get(f"{etype.value}-count", data.get("count")))
+    offset = to_int(data.get(f"{etype.value}-offset", data.get("offset")))
+    if count is None:
+        raise ValueError(f"the reply holds no count: {str(data)[:200]}")
+    if offset != asked:
+        raise ValueError(f"asked for offset {asked}, the reply has {offset}")
+    page = SearchResult(
+        entities=[_mark(model.from_api(item), data) for item in raw],
+        count=count,
+        offset=offset,
         entity_type=etype,
     )
+    return _mark(page, data)
+
+
+def _mark(obj, data):
+    """Record on *obj* that *data* came from the Internet Archive."""
+    if isinstance(data, transport.ArchivedReply):
+        obj.archive_url, obj.archived_at = data.archive_url, data.archived_at
+    return obj

@@ -64,6 +64,10 @@ def _base_extra(obj) -> dict:
     url = getattr(obj, "url", None)
     if url:
         extra["musicbrainz_url"] = url
+    archived_at = getattr(obj, "archived_at", None)
+    if archived_at:  # a live row has neither key
+        extra["musicbrainz_source"] = "internet-archive"
+        extra["musicbrainz_archived_at"] = archived_at
     return extra
 
 

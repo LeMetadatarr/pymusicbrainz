@@ -25,8 +25,9 @@ import bz2
 import os
 import re
 import tarfile
+import uuid
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from pymusicbrainz import transport
 
@@ -109,24 +110,51 @@ def download(
 
     Streams to disk in *chunk*-byte blocks — the compressed file is never held
     in memory. Returns the local ``.tar.bz2`` path.
+
+    Raises:
+        ValueError: the reply is no bzip2 archive or ends early. No file is left.
     """
     snap = snapshot or latest_snapshot()
     path = local_path(snap, archive)
     if path.exists() and not force and path.stat().st_size > 0:
         return path
-    resp = transport.get(archive_url(snap, archive), stream=True)
-    tmp = path.with_suffix(path.suffix + ".part")
-    with open(tmp, "wb") as fh:
-        for block in resp.iter_content(chunk_size=chunk):
-            if block:
-                fh.write(block)
-    with open(tmp, "rb") as fh:
-        magic = fh.read(3)
-    if magic != b"BZh":
-        tmp.unlink()
-        raise ValueError(f"not a bzip2 archive: {archive_url(snap, archive)}")
-    tmp.replace(path)
+    url = archive_url(snap, archive)
+    resp = transport.get(url, stream=True)
+    # a name of its own, so that two downloads never write one file
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        with open(tmp, "wb") as fh:
+            _write_whole(resp.iter_content(chunk_size=chunk), fh, url)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
+
+
+def _write_whole(blocks: Iterable[bytes], fh, url: str) -> None:
+    """Write *blocks* to *fh* and check that they are a whole ``.tar.bz2``: the
+    last bzip2 stream ends, and the tar in it has its end marker. A reply
+    without ``Content-Length`` that is cut short looks complete otherwise."""
+    bz, tail, head = bz2.BZ2Decompressor(), b"", b""
+    for block in blocks:
+        if not block:
+            continue
+        head = head or block[:3]
+        if not b"BZh".startswith(head[:3]):
+            break
+        fh.write(block)
+        while block:
+            if bz.eof:  # parallel compressors write one stream after another
+                bz = bz2.BZ2Decompressor()
+            try:
+                tail = (tail + bz.decompress(block))[-1024:]
+            except OSError as exc:
+                raise ValueError(f"not a bzip2 archive: {url}") from exc
+            block = bz.unused_data if bz.eof else b""
+    if head != b"BZh":
+        raise ValueError(f"not a bzip2 archive: {url}")
+    if not bz.eof or tail != bytes(1024):
+        raise ValueError(f"the archive is cut short: {url}")
 
 
 def _parse_line(line: str, columns: List[str]) -> Dict[str, Any]:
