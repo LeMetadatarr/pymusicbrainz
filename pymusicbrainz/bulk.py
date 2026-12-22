@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bz2
 import os
+import re
 import tarfile
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
@@ -80,7 +81,10 @@ def cache_dir() -> Path:
 def latest_snapshot() -> str:
     """Return the latest full-export snapshot id (e.g. ``20260527-002102``)."""
     resp = transport.get(f"{transport.DUMP_BASE}/LATEST")
-    return resp.text.strip()
+    snapshot = resp.text.strip()
+    if not re.fullmatch(r"\d{8}-\d{6}", snapshot):
+        raise ValueError(f"LATEST names no snapshot: {snapshot[:80]!r}")
+    return snapshot
 
 
 def archive_url(snapshot: Optional[str] = None, archive: str = CORE_ARCHIVE) -> str:
@@ -116,6 +120,11 @@ def download(
         for block in resp.iter_content(chunk_size=chunk):
             if block:
                 fh.write(block)
+    with open(tmp, "rb") as fh:
+        magic = fh.read(3)
+    if magic != b"BZh":
+        tmp.unlink()
+        raise ValueError(f"not a bzip2 archive: {archive_url(snap, archive)}")
     tmp.replace(path)
     return path
 
@@ -211,8 +220,6 @@ def _stream_tar(fileobj, member: str, columns: List[str], limit: Optional[int]):
             if info.name != member or not info.isfile():
                 continue
             extracted = tar.extractfile(info)
-            if extracted is None:
-                return
             count = 0
             for line in _iter_member_lines(extracted):
                 if not line.strip():
@@ -222,6 +229,7 @@ def _stream_tar(fileobj, member: str, columns: List[str], limit: Optional[int]):
                 yield _parse_line(line, columns)
                 count += 1
             return
+        raise ValueError(f"no {member} in the archive")
     finally:
         tar.close()
 

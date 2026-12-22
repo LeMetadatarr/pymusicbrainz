@@ -112,3 +112,74 @@ def test_a_row_with_another_number_of_columns_raises(tmp_path, table, change):
     path = _archive(tmp_path / "d.tar.bz2", table, ["x"] * (len(SCHEMA[table].split()) + change))
     with pytest.raises(ValueError, match="columns"):
         list(bulk.stream_rows(table, path=path))
+
+
+def _answer(body):
+    class Session:
+        headers = {}
+
+        def get(self, url, params=None, **kwargs):
+            class Reply:
+                raise_for_status = staticmethod(lambda: None)
+                json = staticmethod(lambda: body)
+
+            return Reply()
+
+    transport.set_delay(0.0)
+    transport.set_session(Session())
+
+
+@pytest.mark.parametrize("body", [{}, {"error": "Invalid mbid."}, []], ids=["empty", "error", "list"])
+@pytest.mark.parametrize("call", [
+    lambda: entity.search("artist", "x"),
+    lambda: entity.browse("release-group", artist="a"),
+    lambda: entity.get_artist("a"),
+], ids=["search", "browse", "lookup"])
+def test_a_reply_without_the_asked_data_raises(server, call, body):
+    _answer(body)
+    with pytest.raises(ValueError):
+        call()
+
+
+def test_a_reply_with_no_result_is_empty(server):
+    _answer({"count": 0, "offset": 0, "artists": []})
+    assert len(entity.search("artist", "x")) == 0
+
+
+def test_an_archive_without_the_table_raises(tmp_path):
+    path = _archive(tmp_path / "d.tar.bz2", "artist", ["x"] * 19)
+    with pytest.raises(ValueError, match="mbdump/label"):
+        list(bulk.stream_rows("label", path=path))
+
+
+@pytest.mark.parametrize("body", [b"<html>maintenance</html>", b""], ids=["page", "empty"])
+def test_a_download_that_is_no_archive_is_not_cached(tmp_path, monkeypatch, body):
+    class Session:
+        headers = {}
+
+        def get(self, url, **kwargs):
+            class Reply:
+                raise_for_status = staticmethod(lambda: None)
+                iter_content = staticmethod(lambda chunk_size: [body])
+
+            return Reply()
+
+    monkeypatch.setenv("PYMUSICBRAINZ_CACHE_DIR", str(tmp_path))
+    transport.set_delay(0.0)
+    transport.set_session(Session())
+    try:
+        with pytest.raises(ValueError):
+            bulk.download("20260101-000000")
+    finally:
+        transport.set_delay(1.1)
+        transport.reset_session()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_latest_page_that_names_no_snapshot_raises(monkeypatch):
+    class Reply:
+        text = "<html>maintenance</html>"
+
+    monkeypatch.setattr(transport, "get", lambda url, **kwargs: Reply())
+    with pytest.raises(ValueError):
+        bulk.latest_snapshot()
