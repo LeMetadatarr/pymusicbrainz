@@ -1,67 +1,54 @@
-# Hugging Face datasets
+# Datasets
 
-`pymusicbrainz.dataset` flattens MusicBrainz entities into tabular rows, one Hugging
-Face dataset **config** per core entity. Every config streams and never materializes
-a whole source in memory, and every row carries `musicbrainz_id`, so configs join
-cleanly across entities.
+<!-- agent-hint
+covers: dataset configs, rows, export to JSON Lines
+source: pymusicbrainz/dataset.py, pymusicbrainz/ids.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: ids.md
+-->
 
-## Provenance and license (read this first)
-
-MusicBrainz core data is public domain (CC0). Derived data is CC-BY-NC-SA. The web
-service requires a descriptive User-Agent and one request per second. See
-[`../PROVENANCE.md`](../PROVENANCE.md). Carry the matching license and attribution in
-any dataset card you publish.
-
-## Configs
-
-| config | entity | anchor |
-| --- | --- | --- |
-| `artists` | artist | `musicbrainz_id` |
-| `releases` | release | `musicbrainz_id` |
-| `recordings` | recording | `musicbrainz_id` |
-| `labels` | label | `musicbrainz_id` |
-| `release_groups` | release-group | `musicbrainz_id` |
-| `works` | work | `musicbrainz_id` |
-
-## Two sources
-
-Each config can be filled from either path:
+`pymusicbrainz.dataset` writes entities as flat rows. The configs are `artists`,
+`releases`, `recordings`, `labels`, `release_groups` and `works`. Each row has
+`musicbrainz_id`. The fields are those of [IDs](ids.md).
 
 ```python
 from pymusicbrainz import dataset
 
-# API path (rate-limited search/browse, no key): focused, current data
-dataset.rows("artists", query="nirvana", limit=100)
-dataset.rows("release_groups", artist="<mbid>", limit=100)   # browse link
-
-# dump path: the whole-corpus backbone (streaming .tar.bz2)
-dataset.rows("artists", source="dump", limit=100)
-dataset.rows("recordings", source="dump", path="/data/mbdump.tar.bz2")
+print(dataset.export_jsonl("labels", "labels.jsonl", query="DGC", limit=2))
+for row in dataset.rows("labels", query="DGC", limit=1):
+    print(row["musicbrainz_name"], row["musicbrainz_sort_name"])
 ```
 
-## Export to JSON Lines
-
-```python
-dataset.export_jsonl("artists", "artists.jsonl", query="nirvana", limit=1000)
-dataset.export_jsonl("recordings", "recordings.jsonl", source="dump", limit=5000)
-dataset.export_all("mb_dataset", source="dump", limit=1000)   # all six configs
+```text
+2
+DGC Records DGC Records
 ```
 
-`export_jsonl` streams end to end, from request or dump, through model and extra, to
-JSON line. Pass `limit=N` to cap the number of rows.
+| Argument | Effect |
+| :--- | :--- |
+| `query=` | Search the web service |
+| A link, such as `artist=` | Browse the web service |
+| `source="dump"` | Read the dumps. Takes `path=`, `url=` and `snapshot=` |
+| `limit=` | The largest number of rows |
 
-## Building a `datasets.DatasetDict`
+`export_all(out_dir, configs, ...)` writes one file for each config and returns
+the row counts.
 
-```python
-from datasets import Dataset, DatasetDict
-from pymusicbrainz import dataset
-dd = DatasetDict({
-    cfg: Dataset.from_generator(
-        lambda c=cfg: dataset.rows(c, source="dump", limit=10000)
-    )
-    for cfg in ("artists", "labels")
-})
-```
+Rows from a dump have only the values of the
+[typed rows](bulk-dumps.md#read-typed-rows). Dates of artists are not in the rows.
+A label row from a dump has no `musicbrainz_sort_name`.
+
+A dataset that an earlier version of the library made from the dumps has wrong
+label data. Export it again.
+
+`export_jsonl` replaces the file when it starts. After an error, the file holds
+the rows written before the error, so do not use it. There is no resume: run the
+export again.
+
+The licence of the data applies to a dataset. See
+[PROVENANCE.md](../PROVENANCE.md).
 
 ---
-[← IDs](ids.md) · [Home](README.md)
+
+[← Prev](bulk-dumps.md) · [Home](index.md) · [Next →](models.md)
