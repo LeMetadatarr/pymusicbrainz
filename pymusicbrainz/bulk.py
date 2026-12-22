@@ -32,9 +32,8 @@ from pymusicbrainz import transport
 # The canonical archive holding the core tables we stream.
 CORE_ARCHIVE = "mbdump.tar.bz2"
 
-# Column order of the core tables inside the dump (PostgreSQL COPY, no header).
-# These follow the public MusicBrainz schema; only the leading columns each
-# table is keyed/typed on are needed downstream.
+# Column order of the core tables inside the dump (PostgreSQL COPY, no header), as
+# in admin/sql/CreateTables.sql of metabrainz/musicbrainz-server.
 COLUMNS: Dict[str, List[str]] = {
     "artist": [
         "id", "gid", "name", "sort_name", "begin_date_year", "begin_date_month",
@@ -56,14 +55,13 @@ COLUMNS: Dict[str, List[str]] = {
         "edits_pending", "last_updated", "video",
     ],
     "label": [
-        "id", "gid", "name", "sort_name", "begin_date_year", "begin_date_month",
+        "id", "gid", "name", "begin_date_year", "begin_date_month",
         "begin_date_day", "end_date_year", "end_date_month", "end_date_day",
         "label_code", "type", "area", "comment", "edits_pending", "last_updated",
         "ended",
     ],
     "work": [
         "id", "gid", "name", "type", "comment", "edits_pending", "last_updated",
-        "language",
     ],
 }
 
@@ -123,13 +121,14 @@ def download(
 
 
 def _parse_line(line: str, columns: List[str]) -> Dict[str, Any]:
+    """One row. Another number of columns means another schema, so it raises
+    :class:`ValueError` rather than read the values under the wrong names."""
     from pymusicbrainz._clean import tsv_value
 
     parts = line.rstrip("\n").split("\t")
-    row: Dict[str, Any] = {}
-    for i, col in enumerate(columns):
-        row[col] = tsv_value(parts[i]) if i < len(parts) else None
-    return row
+    if len(parts) != len(columns):
+        raise ValueError(f"row has {len(parts)} columns, expected {len(columns)}: {line[:80]!r}")
+    return {col: tsv_value(part) for col, part in zip(columns, parts)}
 
 
 def _iter_member_lines(fileobj) -> Iterator[str]:
@@ -281,7 +280,6 @@ def row_to_label(row: Dict[str, Any]):
     return Label(
         mbid=row.get("gid") or "",
         name=clean_or_none(row.get("name")),
-        sort_name=clean_or_none(row.get("sort_name")),
         label_code=to_int(row.get("label_code")),
     )
 

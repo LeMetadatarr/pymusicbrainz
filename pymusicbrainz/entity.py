@@ -223,9 +223,12 @@ def _result_from_api(etype: EntityType, data: dict) -> SearchResult:
     data = data or {}
     raw = data.get(_LIST_KEY[etype]) or []
     model = model_for(etype)
+    # a browse reply names them after the entity, a search reply does not
+    count = data.get(f"{etype.value}-count", data.get("count"))
+    offset = data.get(f"{etype.value}-offset", data.get("offset"))
     return SearchResult(
         entities=[model.from_api(item) for item in raw],
-        count=to_int(data.get("count")) or len(raw),
-        offset=to_int(data.get("offset")) or 0,
+        count=to_int(count) or len(raw),
+        offset=to_int(offset) or 0,
         entity_type=etype,
     )
