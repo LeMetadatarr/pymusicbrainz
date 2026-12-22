@@ -21,6 +21,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional
 
+from pymusicbrainz.version import __version__
+
 WS_BASE = "https://musicbrainz.org/ws/2"
 DUMP_BASE = "https://data.metabrainz.org/pub/musicbrainz/data/fullexport"
 
@@ -29,7 +31,7 @@ ENV_PREFIX = "PYMUSICBRAINZ"
 # MusicBrainz mandates a descriptive User-Agent identifying the application and
 # a way to contact the author. Override with set_user_agent().
 _user_agent = (
-    "pymusicbrainz/0.0.1 ( https://github.com/LeMetadatarr/pymusicbrainz ; "
+    f"pymusicbrainz/{__version__} ( https://github.com/LeMetadatarr/pymusicbrainz ; "
     "jarbasai@mailfence.com )"
 )
 
