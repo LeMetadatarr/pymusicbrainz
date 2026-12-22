@@ -72,6 +72,8 @@ def lookup(
     if inc:
         params["inc"] = "+".join(inc)
     data = transport.get_json(f"{etype.value}/{mbid}", params)
+    if not (isinstance(data, dict) and data.get("id")):
+        raise ValueError(f"the reply holds no {etype.value}: {str(data)[:200]}")
     return model_for(etype).from_api(data)
 
 
@@ -220,12 +222,16 @@ def get_work(mbid: str, **kw: Any) -> Work:
 def _result_from_api(etype: EntityType, data: dict) -> SearchResult:
     from pymusicbrainz._clean import to_int
 
-    data = data or {}
-    raw = data.get(_LIST_KEY[etype]) or []
+    if not (isinstance(data, dict) and isinstance(data.get(_LIST_KEY[etype]), list)):
+        raise ValueError(f"the reply holds no {_LIST_KEY[etype]!r} list: {str(data)[:200]}")
+    raw = data[_LIST_KEY[etype]]
     model = model_for(etype)
+    # a browse reply names them after the entity, a search reply does not
+    count = data.get(f"{etype.value}-count", data.get("count"))
+    offset = data.get(f"{etype.value}-offset", data.get("offset"))
     return SearchResult(
         entities=[model.from_api(item) for item in raw],
-        count=to_int(data.get("count")) or len(raw),
-        offset=to_int(data.get("offset")) or 0,
+        count=to_int(count) or len(raw),
+        offset=to_int(offset) or 0,
         entity_type=etype,
     )
