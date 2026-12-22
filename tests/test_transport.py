@@ -146,7 +146,7 @@ def test_a_failed_request_is_answered_by_a_marked_archive_copy(failing, caplog):
 
 def test_a_result_page_and_its_entities_are_marked(server, monkeypatch):
     monkeypatch.setattr(_Handler, "copy",
-                        json.dumps({"artists": [ARTIST], "count": 1}).encode())
+                        json.dumps({"artists": [ARTIST], "count": 1, "offset": 0}).encode())
     page = entity.search("artist", "x")
     assert page.archived_at == page.entities[0].archived_at == "2024-03-07T08:15:30Z"
     assert page.to_dict()["archived_at"] == "2024-03-07T08:15:30Z"

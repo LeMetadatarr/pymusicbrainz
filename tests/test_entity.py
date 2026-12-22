@@ -35,9 +35,7 @@ def test_search_empty_query_no_request(fake_session):
 
 
 def test_browse_uses_link_param(fake_session):
-    s = fake_session({"release-group": "artist_search.json"})
-    # the payload key won't match release-groups, so entities is empty, but the
-    # request must carry the artist link param.
+    s = fake_session({"release-group": "release_group_browse.json"})
     entity.browse("release-group", artist="5b11f4ce-a62d-471e-81fc-a69a8278c7da")
     _, params = s.calls[-1]
     assert params["artist"] == "5b11f4ce-a62d-471e-81fc-a69a8278c7da"
