@@ -1,7 +1,9 @@
 def test_import_and_version():
+    from importlib.metadata import version
+
     import pymusicbrainz
 
-    assert pymusicbrainz.__version__ == "0.0.1"
+    assert pymusicbrainz.__version__ == version("pymusicbrainz")
     for name in (
         "lookup", "search", "browse", "get_artist",
         "stream_artists", "download", "to_extra", "dataset",
