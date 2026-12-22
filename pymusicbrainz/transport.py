@@ -32,7 +32,7 @@ import os
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlencode
 
 from pymusicbrainz.version import __version__
@@ -213,13 +213,16 @@ def get(url: str, **kwargs: Any) -> Any:
     return resp
 
 
-def get_json(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+def get_json(path: str, params: Optional[Dict[str, Any]] = None,
+             check: Optional[Callable[[dict], Any]] = None) -> Any:
     """GET a web-service endpoint under ``/ws/2`` and decode the JSON body.
 
     Args:
         path: API path relative to ``/ws/2`` (e.g. ``"artist/<mbid>"`` or
             ``"release-group"``). An absolute URL is used verbatim.
         params: Query parameters; ``fmt=json`` is added automatically.
+        check: called with an archive copy; it raises when the copy is not
+            what the caller asked for, and the copy is then not used.
 
     Returns:
         The decoded JSON body (``dict``). It is an :class:`ArchivedReply` when
@@ -235,6 +238,8 @@ def get_json(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
     full = f"{url}{'&' if '?' in url else '?'}{urlencode(query)}"
     if not _injected and os.environ.get(f"{ENV_PREFIX}_TRANSPORT", "").lower() == "wayback":
         reply = _archived(full)
+        if reply is not None and check:
+            check(reply)
         if reply is None:
             raise RuntimeError(f"no Internet Archive copy of {full}")
         return reply
@@ -247,8 +252,10 @@ def get_json(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
             raise
         try:
             reply = _archived(full)
+            if reply is not None and check:
+                check(reply)
         except Exception:
-            LOG.debug("Internet Archive lookup failed", exc_info=True)
+            LOG.debug("no usable Internet Archive copy", exc_info=True)
             reply = None
         if reply is None:
             raise

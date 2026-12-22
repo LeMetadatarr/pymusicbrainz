@@ -11,7 +11,7 @@ import unblock_requests.session
 from unblock_requests import CloudflareSession
 
 import pymusicbrainz
-from pymusicbrainz import bulk, entity, transport
+from pymusicbrainz import bulk, dataset, entity, transport
 
 ARCHIVE = (pathlib.Path(__file__).parent / "fixtures" / "mbdump.sample.tar.bz2").read_bytes()
 
@@ -41,6 +41,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             found = {} if self.copy is None else {"closest": closest}
             return self.send(200, "application/json",
                              json.dumps({"archived_snapshots": found}).encode())
+        if self.path.startswith("/cut/"):  # no length, and the connection closes early
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(ARCHIVE[:int(self.path.split("/")[2])])
+            return
         if self.path.startswith("/web/"):
             return self.send(200, "application/json", self.copy)
         if "/missing" in self.path:
@@ -177,8 +182,9 @@ def test_the_fallback_can_be_switched_off(server, monkeypatch, how):
     assert _Handler.asked == []
 
 
-@pytest.mark.parametrize("copy", [None, b"<html>no</html>", b'{"error": "down"}'],
-                         ids=["no snapshot", "not json", "error reply"])
+@pytest.mark.parametrize("copy", [None, b"<html>no</html>", b'{"error": "down"}', b"{}", b"[]",
+                                  b'{"message": "Rate limit"}'],
+                         ids=["no snapshot", "not json", "error reply", "empty", "list", "message"])
 def test_the_original_error_is_raised_when_the_archive_fails_too(server, monkeypatch, copy):
     monkeypatch.setattr(_Handler, "copy", copy)
     with pytest.raises(Exception, match="503 Server Error.*ws/2/artist/503"):
@@ -189,3 +195,44 @@ def test_the_original_error_is_raised_when_the_archive_fails_too(server, monkeyp
 def test_the_wayback_transport_mode_marks_its_answers(server, monkeypatch):
     monkeypatch.setenv("PYMUSICBRAINZ_TRANSPORT", "wayback")
     assert entity.get_artist("live").archived_at == "2024-03-07T08:15:30Z"
+
+
+@pytest.mark.parametrize("copy", [b"{}", b'{"message": "x"}', b'{"artists": [], "count": 1}'],
+                         ids=["empty", "message", "no offset"])
+def test_an_archive_copy_that_is_no_result_page_raises_the_original_error(server, monkeypatch, copy):
+    monkeypatch.setattr(_Handler, "copy", copy)
+    monkeypatch.setattr(transport, "WS_BASE", "http://127.0.0.1:9/ws/2")
+    with pytest.raises(Exception, match="127.0.0.1.*9") as error:
+        entity.search("artist", "x")
+    assert not isinstance(error.value, ValueError)
+
+
+def test_exported_rows_say_that_they_are_archive_copies(server, monkeypatch, tmp_path):
+    page = {"artists": [ARTIST], "count": 1, "offset": 0}
+    monkeypatch.setattr(_Handler, "copy", json.dumps(page).encode())
+    out = tmp_path / "artists.jsonl"
+    assert dataset.export_jsonl("artists", str(out), query="x") == 1
+    row = json.loads(out.read_text())
+    assert row["musicbrainz_source"] == "internet-archive"
+    assert row["musicbrainz_archived_at"] == "2024-03-07T08:15:30Z"
+
+
+def test_a_live_row_has_no_provenance_keys(server):
+    row = pymusicbrainz.ids.to_extra(entity.get_artist("live"))
+    assert sorted(row) == ["musicbrainz_artist_id", "musicbrainz_id", "musicbrainz_url"]
+
+
+@pytest.mark.parametrize("length", [0, 2, 100, len(ARCHIVE) - 1])
+def test_a_cut_download_is_not_cached(server, monkeypatch, tmp_path, length):
+    monkeypatch.setattr(transport, "DUMP_BASE", f"{server}/cut/{length}")
+    monkeypatch.setenv("PYMUSICBRAINZ_CACHE_DIR", str(tmp_path))
+    with pytest.raises(ValueError, match="cut short|not a bzip2"):
+        bulk.download("snap")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_whole_download_without_a_length_is_cached(server, monkeypatch, tmp_path):
+    monkeypatch.setattr(transport, "DUMP_BASE", f"{server}/cut/{len(ARCHIVE)}")
+    monkeypatch.setenv("PYMUSICBRAINZ_CACHE_DIR", str(tmp_path))
+    assert bulk.download("snap").read_bytes() == ARCHIVE
+    assert [p.name for p in tmp_path.iterdir()] == [f"snap-{bulk.CORE_ARCHIVE}"]

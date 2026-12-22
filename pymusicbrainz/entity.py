@@ -71,9 +71,12 @@ def lookup(
     params: Dict[str, Any] = {}
     if inc:
         params["inc"] = "+".join(inc)
-    data = transport.get_json(f"{etype.value}/{mbid}", params)
-    if not (isinstance(data, dict) and data.get("id")):
-        raise ValueError(f"the reply holds no {etype.value}: {str(data)[:200]}")
+    def check(data):
+        if not (isinstance(data, dict) and data.get("id")):
+            raise ValueError(f"the reply holds no {etype.value}: {str(data)[:200]}")
+
+    data = transport.get_json(f"{etype.value}/{mbid}", params, check)
+    check(data)
     return _mark(model_for(etype).from_api(data), data)
 
 
@@ -103,7 +106,8 @@ def search(
         "limit": max(1, min(int(limit), MAX_LIMIT)),
         "offset": max(0, int(offset)),
     }
-    data = transport.get_json(etype.value, params)
+    data = transport.get_json(etype.value, params,
+                              lambda d: _result_from_api(etype, d, params["offset"]))
     return _result_from_api(etype, data, params["offset"])
 
 
@@ -132,7 +136,8 @@ def browse(
     for k, v in links.items():
         if v:
             params[k] = v
-    data = transport.get_json(etype.value, params)
+    data = transport.get_json(etype.value, params,
+                              lambda d: _result_from_api(etype, d, params["offset"]))
     return _result_from_api(etype, data, params["offset"])
 
 
