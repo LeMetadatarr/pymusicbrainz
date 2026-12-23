@@ -23,18 +23,19 @@ from __future__ import annotations
 
 import bz2
 import os
+import re
 import tarfile
+import uuid
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from pymusicbrainz import transport
 
 # The canonical archive holding the core tables we stream.
 CORE_ARCHIVE = "mbdump.tar.bz2"
 
-# Column order of the core tables inside the dump (PostgreSQL COPY, no header).
-# These follow the public MusicBrainz schema; only the leading columns each
-# table is keyed/typed on are needed downstream.
+# Column order of the core tables inside the dump (PostgreSQL COPY, no header), as
+# in admin/sql/CreateTables.sql of metabrainz/musicbrainz-server.
 COLUMNS: Dict[str, List[str]] = {
     "artist": [
         "id", "gid", "name", "sort_name", "begin_date_year", "begin_date_month",
@@ -56,14 +57,13 @@ COLUMNS: Dict[str, List[str]] = {
         "edits_pending", "last_updated", "video",
     ],
     "label": [
-        "id", "gid", "name", "sort_name", "begin_date_year", "begin_date_month",
+        "id", "gid", "name", "begin_date_year", "begin_date_month",
         "begin_date_day", "end_date_year", "end_date_month", "end_date_day",
         "label_code", "type", "area", "comment", "edits_pending", "last_updated",
         "ended",
     ],
     "work": [
         "id", "gid", "name", "type", "comment", "edits_pending", "last_updated",
-        "language",
     ],
 }
 
@@ -82,7 +82,10 @@ def cache_dir() -> Path:
 def latest_snapshot() -> str:
     """Return the latest full-export snapshot id (e.g. ``20260527-002102``)."""
     resp = transport.get(f"{transport.DUMP_BASE}/LATEST")
-    return resp.text.strip()
+    snapshot = resp.text.strip()
+    if not re.fullmatch(r"\d{8}-\d{6}", snapshot):
+        raise ValueError(f"LATEST names no snapshot: {snapshot[:80]!r}")
+    return snapshot
 
 
 def archive_url(snapshot: Optional[str] = None, archive: str = CORE_ARCHIVE) -> str:
@@ -107,29 +110,62 @@ def download(
 
     Streams to disk in *chunk*-byte blocks — the compressed file is never held
     in memory. Returns the local ``.tar.bz2`` path.
+
+    Raises:
+        ValueError: the reply is no bzip2 archive or ends early. No file is left.
     """
     snap = snapshot or latest_snapshot()
     path = local_path(snap, archive)
     if path.exists() and not force and path.stat().st_size > 0:
         return path
-    resp = transport.get(archive_url(snap, archive), stream=True)
-    tmp = path.with_suffix(path.suffix + ".part")
-    with open(tmp, "wb") as fh:
-        for block in resp.iter_content(chunk_size=chunk):
-            if block:
-                fh.write(block)
-    tmp.replace(path)
+    url = archive_url(snap, archive)
+    resp = transport.get(url, stream=True)
+    # a name of its own, so that two downloads never write one file
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        with open(tmp, "wb") as fh:
+            _write_whole(resp.iter_content(chunk_size=chunk), fh, url)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
 
 
+def _write_whole(blocks: Iterable[bytes], fh, url: str) -> None:
+    """Write *blocks* to *fh* and check that they are a whole ``.tar.bz2``: the
+    last bzip2 stream ends, and the tar in it has its end marker. A reply
+    without ``Content-Length`` that is cut short looks complete otherwise."""
+    bz, tail, head = bz2.BZ2Decompressor(), b"", b""
+    for block in blocks:
+        if not block:
+            continue
+        head = head or block[:3]
+        if not b"BZh".startswith(head[:3]):
+            break
+        fh.write(block)
+        while block:
+            if bz.eof:  # parallel compressors write one stream after another
+                bz = bz2.BZ2Decompressor()
+            try:
+                tail = (tail + bz.decompress(block))[-1024:]
+            except OSError as exc:
+                raise ValueError(f"not a bzip2 archive: {url}") from exc
+            block = bz.unused_data if bz.eof else b""
+    if head != b"BZh":
+        raise ValueError(f"not a bzip2 archive: {url}")
+    if not bz.eof or tail != bytes(1024):
+        raise ValueError(f"the archive is cut short: {url}")
+
+
 def _parse_line(line: str, columns: List[str]) -> Dict[str, Any]:
+    """One row. Another number of columns means another schema, so it raises
+    :class:`ValueError` rather than read the values under the wrong names."""
     from pymusicbrainz._clean import tsv_value
 
     parts = line.rstrip("\n").split("\t")
-    row: Dict[str, Any] = {}
-    for i, col in enumerate(columns):
-        row[col] = tsv_value(parts[i]) if i < len(parts) else None
-    return row
+    if len(parts) != len(columns):
+        raise ValueError(f"row has {len(parts)} columns, expected {len(columns)}: {line[:80]!r}")
+    return {col: tsv_value(part) for col, part in zip(columns, parts)}
 
 
 def _iter_member_lines(fileobj) -> Iterator[str]:
@@ -212,8 +248,6 @@ def _stream_tar(fileobj, member: str, columns: List[str], limit: Optional[int]):
             if info.name != member or not info.isfile():
                 continue
             extracted = tar.extractfile(info)
-            if extracted is None:
-                return
             count = 0
             for line in _iter_member_lines(extracted):
                 if not line.strip():
@@ -223,6 +257,7 @@ def _stream_tar(fileobj, member: str, columns: List[str], limit: Optional[int]):
                 yield _parse_line(line, columns)
                 count += 1
             return
+        raise ValueError(f"no {member} in the archive")
     finally:
         tar.close()
 
@@ -281,7 +316,6 @@ def row_to_label(row: Dict[str, Any]):
     return Label(
         mbid=row.get("gid") or "",
         name=clean_or_none(row.get("name")),
-        sort_name=clean_or_none(row.get("sort_name")),
         label_code=to_int(row.get("label_code")),
     )
 

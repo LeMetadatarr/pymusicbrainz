@@ -1,0 +1,117 @@
+[
+ {
+  "url": "https://musicbrainz.org/ws/2/artist/5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+  "status": 200,
+  "query": {
+   "fmt": "json"
+  },
+  "body": {
+   "id": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+   "name": "Nirvana",
+   "sort-name": "Nirvana",
+   "type": "Group",
+   "country": "US",
+   "life-span": {
+    "begin": "1987",
+    "end": "1994-04-05"
+   }
+  }
+ },
+ {
+  "url": "https://musicbrainz.org/ws/2/label",
+  "status": 200,
+  "query": {
+   "query": "DGC",
+   "limit": 1,
+   "offset": 0,
+   "fmt": "json"
+  },
+  "body": {
+   "count": 5,
+   "offset": 0,
+   "labels": [
+    {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "DGC Records",
+     "sort-name": "DGC Records"
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://musicbrainz.org/ws/2/label",
+  "status": 200,
+  "query": {
+   "query": "DGC",
+   "limit": 2,
+   "offset": 0,
+   "fmt": "json"
+  },
+  "body": {
+   "count": 5,
+   "offset": 0,
+   "labels": [
+    {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "DGC Records",
+     "sort-name": "DGC Records"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000002",
+     "name": "DGC ENTERTAINMENT",
+     "sort-name": "DGC ENTERTAINMENT"
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://musicbrainz.org/ws/2/label",
+  "status": 200,
+  "query": {
+   "query": "DGC",
+   "limit": 100,
+   "offset": 0,
+   "fmt": "json"
+  },
+  "body": {
+   "count": 5,
+   "offset": 0,
+   "labels": [
+    {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "DGC Records",
+     "sort-name": "DGC Records"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000002",
+     "name": "DGC ENTERTAINMENT",
+     "sort-name": "DGC ENTERTAINMENT"
+    }
+   ]
+  }
+ },
+ {
+  "url": "https://musicbrainz.org/ws/2/release-group",
+  "status": 200,
+  "query": {
+   "limit": 2,
+   "offset": 0,
+   "artist": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+   "fmt": "json"
+  },
+  "body": {
+   "release-group-count": 558,
+   "release-group-offset": 0,
+   "release-groups": [
+    {
+     "id": "00000000-0000-4000-8000-000000000011",
+     "title": "Nevermind"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000012",
+     "title": "Bleach"
+    }
+   ]
+  }
+ }
+]

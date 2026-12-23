@@ -43,6 +43,8 @@ class Artist:
     aliases: List[str] = field(default_factory=list)
 
     entity_type: EntityType = EntityType.ARTIST
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -90,6 +92,8 @@ class ReleaseGroup:
     artist_credit: List[str] = field(default_factory=list)
 
     entity_type: EntityType = EntityType.RELEASE_GROUP
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -133,6 +137,8 @@ class Release:
     artist_credit: List[str] = field(default_factory=list)
 
     entity_type: EntityType = EntityType.RELEASE
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -174,6 +180,8 @@ class Recording:
     artist_credit: List[str] = field(default_factory=list)
 
     entity_type: EntityType = EntityType.RECORDING
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -220,6 +228,8 @@ class Label:
     disambiguation: Optional[str] = None
 
     entity_type: EntityType = EntityType.LABEL
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -258,6 +268,8 @@ class Work:
     iswcs: List[str] = field(default_factory=list)
 
     entity_type: EntityType = EntityType.WORK
+    archive_url: Optional[str] = None  # set when the Internet Archive
+    archived_at: Optional[str] = None  # answered, not the live service
 
     @property
     def url(self) -> str:
@@ -294,6 +306,8 @@ class SearchResult:
     count: int = 0
     offset: int = 0
     entity_type: Optional[EntityType] = None
+    archive_url: Optional[str] = None
+    archived_at: Optional[str] = None
 
     def __iter__(self):
         return iter(self.entities)
@@ -311,6 +325,8 @@ class SearchResult:
             "offset": self.offset,
             "entity_type": self.entity_type.value if self.entity_type else None,
             "entities": [e.to_dict() for e in self.entities],
+            **({"archive_url": self.archive_url, "archived_at": self.archived_at}
+               if self.archived_at else {}),
         }
 
 
