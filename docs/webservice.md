@@ -63,6 +63,11 @@ for rg in mb.iter_browse("release-group", artist="<mbid>", max_results=100):
 `SearchResult.count` is the server total. `has_more` tells you when to fetch the next
 page.
 
+`iter_search` and `iter_browse` ask for an empty page once more when the count of
+the reply is not reached. When the page is still empty, they raise `ValueError`
+with how many of how many entities they read. A count that falls to the number
+read ends the walk.
+
 ## Internet Archive fallback
 
 A request that fails is answered by the latest Internet Archive copy of the same

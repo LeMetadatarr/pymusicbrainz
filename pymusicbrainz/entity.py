@@ -16,7 +16,7 @@ Supported entities: artist, release, recording, release-group, label, work.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
 from pymusicbrainz import transport
 from pymusicbrainz.models import (
@@ -157,20 +157,7 @@ def iter_search(
     if max_results is not None and max_results <= 0:
         return
     etype = _coerce_type(entity)
-    yielded = 0
-    offset = 0
-    while True:
-        page = search(etype, query, limit=page_size, offset=offset)
-        if not len(page):
-            break
-        for ent in page:
-            yield ent
-            yielded += 1
-            if max_results is not None and yielded >= max_results:
-                return
-        offset += len(page)
-        if not page.has_more:
-            break
+    yield from _walk(lambda offset: search(etype, query, limit=page_size, offset=offset), max_results)
 
 
 def iter_browse(
@@ -184,12 +171,24 @@ def iter_browse(
     if max_results is not None and max_results <= 0:
         return
     etype = _coerce_type(entity)
+    yield from _walk(lambda offset: browse(etype, limit=page_size, offset=offset, **links), max_results)
+
+
+def _walk(fetch: Callable[[int], SearchResult], max_results: Optional[int]) -> Iterator[Any]:
+    """Yield the models of the pages that *fetch* gives, up to the count.
+
+    An empty page before the count is asked for once more; when it is still
+    empty, :class:`ValueError` is raised.
+    """
     yielded = 0
     offset = 0
     while True:
-        page = browse(etype, limit=page_size, offset=offset, **links)
-        if not len(page):
-            break
+        page = fetch(offset)
+        if not len(page) and offset < page.count:
+            # the total can shrink during a long walk: the last reply decides
+            page = fetch(offset)
+            if not len(page) and offset < page.count:
+                raise ValueError(f"empty page: read {offset} of {page.count}")
         for ent in page:
             yield ent
             yielded += 1
@@ -197,7 +196,7 @@ def iter_browse(
                 return
         offset += len(page)
         if not page.has_more:
-            break
+            return
 
 
 # Convenience typed lookups ------------------------------------------------
