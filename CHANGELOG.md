@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.6a2](https://github.com/LeMetadatarr/pymusicbrainz/tree/0.0.6a2) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/pymusicbrainz/compare/0.0.6a1...0.0.6a2)
+
+**Merged pull requests:**
+
+- test: skip a live test only for a network error or a block [\#25](https://github.com/LeMetadatarr/pymusicbrainz/pull/25) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.0.6a1](https://github.com/LeMetadatarr/pymusicbrainz/tree/0.0.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/pymusicbrainz/compare/0.0.5a2...0.0.6a1)
