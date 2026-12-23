@@ -237,3 +237,77 @@ def test_max_results_zero_yields_nothing_and_asks_nothing(fixed, iterate):
                      "artist-count": 1, "artist-offset": 0})
     assert list(iterate()) == []
     assert session.asked == 0
+
+
+class _Replies:
+    """A server that gives the listed (entries, count) replies in order."""
+
+    def __init__(self, *replies):
+        self.headers, self.replies, self.offsets = {}, list(replies), []
+
+    def get(self, url, params=None, **kwargs):
+        offset = params["offset"]
+        self.offsets.append(offset)
+        number, count = self.replies.pop(0)
+        page = [{"id": f"mbid-{offset + i}"} for i in range(number)]
+        body = {"artists": page, "count": count, "offset": offset,
+                "artist-count": count, "artist-offset": offset}
+
+        class Reply:
+            raise_for_status = staticmethod(lambda: None)
+            json = staticmethod(lambda: body)
+
+        return Reply()
+
+
+@pytest.fixture
+def replies():
+    def install(*answers):
+        session = _Replies(*answers)
+        transport.set_delay(0.0)
+        transport.set_session(session)
+        return session
+
+    yield install
+    transport.set_delay(1.1)
+    transport.reset_session()
+
+
+ITERATORS = {"search": lambda **kw: entity.iter_search("artist", "x", **kw),
+             "browse": lambda **kw: entity.iter_browse("artist", area="a", **kw)}
+
+
+@pytest.mark.parametrize("iterate", ITERATORS.values(), ids=ITERATORS)
+def test_an_empty_page_before_the_count_raises(replies, iterate):
+    session = replies((100, 250), (0, 250), (0, 250))
+    found = []
+    with pytest.raises(ValueError, match="100 of 250"):
+        for ent in iterate():
+            found.append(ent)
+    assert len(found) == 100
+    assert session.offsets == [0, 100, 100]
+
+
+@pytest.mark.parametrize("iterate", ITERATORS.values(), ids=ITERATORS)
+def test_the_entries_of_the_second_try_are_read(replies, iterate):
+    session = replies((2, 3), (0, 3), (1, 3))
+    assert [e.mbid for e in iterate(page_size=2)] == ["mbid-0", "mbid-1", "mbid-2"]
+    assert session.offsets == [0, 2, 2]
+
+
+@pytest.mark.parametrize("last", [[(0, 2)], [(0, 3), (0, 2)]], ids=["at once", "on the second try"])
+@pytest.mark.parametrize("iterate", ITERATORS.values(), ids=ITERATORS)
+def test_a_count_that_shrinks_to_what_was_read_ends_the_walk(replies, iterate, last):
+    session = replies((2, 3), *last)
+    assert len(list(iterate(page_size=2))) == 2
+    assert not session.replies
+
+
+@pytest.mark.parametrize("iterate", ITERATORS.values(), ids=ITERATORS)
+def test_a_count_of_zero_and_max_results_stay(replies, iterate):
+    session = replies((0, 0))
+    assert list(iterate()) == []
+    assert len(session.offsets) == 1
+    session = replies((100, 250))
+    assert len(list(iterate(max_results=100))) == 100
+    assert len(session.offsets) == 1

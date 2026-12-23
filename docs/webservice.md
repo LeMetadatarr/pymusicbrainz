@@ -91,6 +91,11 @@ errors are the classes of `curl_cffi.requests.exceptions`, and HTTP errors stay
 `requests.HTTPError`. An empty result page is
 not an error: it means that nothing matched.
 
+`iter_search` and `iter_browse` ask for an empty page once more when the count of
+the reply is not reached. When the page is still empty, they raise `ValueError`
+with how many of how many entities they read. A count that falls to the number
+read ends the walk.
+
 ## Internet Archive fallback
 
 A request that fails is answered by the latest Internet Archive copy of the same
