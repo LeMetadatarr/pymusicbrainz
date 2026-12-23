@@ -1,45 +1,42 @@
 # IDs
 
-The **MBID** (a UUID) is MusicBrainz's identifier for every entity, and the dominant
-cross-reference anchor in music metadata: Discogs, Spotify, Wikidata, and the
-ISRC/ISWC registries all carry an MBID. `pymusicbrainz.ids` converts any entity model
-to a flat dict of namespaced external IDs, anchored on `musicbrainz_id`.
-
-## Canonicalizing
+<!-- agent-hint
+covers: MBIDs and the flat identifier dictionaries
+source: pymusicbrainz/ids.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: dataset.md
+-->
 
 ```python
 import pymusicbrainz as mb
 
-mb.canonical_mbid("5b11f4ce-a62d-471e-81fc-a69a8278c7da")           # the MBID
-mb.canonical_mbid("https://musicbrainz.org/artist/5b11f4ce-...")    # extracted
-mb.canonical_mbid(artist)                                           # from a model
+print(mb.canonical_mbid("https://musicbrainz.org/artist/5b11f4ce-a62d-471e-81fc-a69a8278c7da"))
+artist = mb.get_artist("5b11f4ce-a62d-471e-81fc-a69a8278c7da")
+print(mb.to_extra(artist)["musicbrainz_artist_id"])
 ```
 
-## To an `extra` dict
-
-```python
-extra = mb.to_extra(artist)
-# {
-#   "musicbrainz_id": "5b11f4ce-...",          # the anchor (any entity)
-#   "musicbrainz_artist_id": "5b11f4ce-...",   # per-entity id key
-#   "musicbrainz_url": "https://musicbrainz.org/artist/5b11f4ce-...",
-#   "musicbrainz_name": "Nirvana",
-#   "musicbrainz_artist_type": "Group",
-#   ...
-# }
+```text
+5b11f4ce-a62d-471e-81fc-a69a8278c7da
+5b11f4ce-a62d-471e-81fc-a69a8278c7da
 ```
 
-`to_extra` dispatches on the model type. Per-entity converters are also exposed:
-`artist_to_extra`, `release_to_extra`, `recording_to_extra`,
-`release_group_to_extra`, `label_to_extra`, `work_to_extra`.
+`canonical_mbid` takes a model, an MBID or a text that holds one, and returns
+`None` when there is none.
 
-## Key namespace
+`to_extra(model)` returns a dictionary of strings. `artist_to_extra`,
+`release_to_extra`, `recording_to_extra`, `release_group_to_extra`,
+`label_to_extra` and `work_to_extra` do the same for one type.
 
-- `musicbrainz_id`: the canonical MBID anchor, emitted for every entity.
-- `musicbrainz_<entity>_id`: disambiguates the entity type in a flat dict
-  (`entity_key(EntityType.WORK)` returns `"musicbrainz_work_id"`).
-- All values are strings. List-valued fields (ISNI, ISRC, ISWC, secondary types,
-  artist credits) are JSON-encoded arrays.
+| Key | Content |
+| :--- | :--- |
+| `musicbrainz_id` | The MBID |
+| `musicbrainz_<entity>_id` | The MBID, under the name of its type |
+| `musicbrainz_url` | The page of the entity |
+| Other `musicbrainz_` keys | The values that the model has |
+
+Lists, such as ISRC, ISWC and artist credits, are JSON arrays in a string.
 
 ---
-[← Models](models.md) · [Home](README.md) · [Hugging Face datasets →](dataset.md)
+
+[← Prev](models.md) · [Home](index.md)
